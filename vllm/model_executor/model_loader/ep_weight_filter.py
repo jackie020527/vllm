@@ -16,6 +16,21 @@ import regex as re
 # tensor is loaded and sliced later by RoutedExperts.weight_loader.
 _EXPERT_ID_RE = re.compile(r"\.experts\.(\d+)\.")
 
+# FlashInfer NVFP4 can reduce .input_scale across all experts. DeepGEMM
+# MegaMoE does the same for w2.input_global_scale, so only skip input
+# scales for known gate and up projections.
+_LOCAL_EXPERT_SUFFIXES = (
+    ".weight",
+    ".weight_packed",
+    ".weight_scale_2",
+    ".weight_global_scale",
+    ".gate_proj.input_global_scale",
+    ".up_proj.input_global_scale",
+    ".gate_up_proj.input_global_scale",
+    ".w1.input_global_scale",
+    ".w3.input_global_scale",
+)
+
 
 def parse_expert_id(weight_name: str) -> int | None:
     """Return the expert id embedded in *weight_name*, or `None` if it is
@@ -110,12 +125,6 @@ def should_skip_weight(
     if local_expert_ids is None:
         return False
     eid = parse_expert_id(weight_name)
-    if eid is None:
-        # Not an expert weight (dense / shared-expert / embedding) → keep.
+    if eid is None or eid in local_expert_ids:
         return False
-    # Only skip heavy weight tensors, never scale/metadata tensors.
-    # Scale tensors are tiny and some backends need them from ALL experts
-    # (e.g. FlashInfer NVFP4 computes a global max of activation scales).
-    if not weight_name.endswith((".weight", ".weight_packed")):
-        return False
-    return eid not in local_expert_ids
+    return weight_name.endswith(_LOCAL_EXPERT_SUFFIXES)

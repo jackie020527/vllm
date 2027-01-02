@@ -420,6 +420,35 @@ class TestEpFilterOnSyntheticMoeWeights:
         loaded = dict(safetensors_weights_iterator(files, False))
         assert set(loaded.keys()) == set(expected.keys())
 
+    def test_filter_expert_scales(self, tmp_path):
+        from safetensors.torch import save_file
+
+        local_only = (
+            "gate_proj.weight_scale_2",
+            "down_proj.weight_global_scale",
+            "gate_proj.input_global_scale",
+            "up_proj.input_global_scale",
+            "gate_up_proj.input_global_scale",
+            "w1.input_global_scale",
+            "w3.input_global_scale",
+        )
+        keep_on_all_ranks = (
+            "gate_proj.input_scale",
+            "w2.input_global_scale",
+            "down_proj.input_global_scale",
+        )
+        tensors = {
+            f"mlp.experts.{eid}.{suffix}": torch.tensor(float(eid + 1))
+            for eid in (0, 1)
+            for suffix in local_only + keep_on_all_ranks
+        }
+        path = str(tmp_path / "scales.safetensors")
+        save_file(tensors, path)
+
+        loaded = dict(safetensors_weights_iterator([path], False, local_expert_ids={0}))
+        skipped = {f"mlp.experts.1.{suffix}" for suffix in local_only}
+        assert loaded.keys() == tensors.keys() - skipped
+
     def test_ep2_rank0_gets_half_experts(self, synthetic_moe_files):
         files, expected = synthetic_moe_files
         # EP=2, rank=0 → experts 0-3
